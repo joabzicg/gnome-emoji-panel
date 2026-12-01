@@ -13,6 +13,30 @@
       <default><![CDATA[['Return', 'KP_Enter']]]></default>
       <summary>Insere o emoji destacado (ativo só enquanto aberto)</summary>
     </key>
+    <key name="nav-left" type="as">
+      <default><![CDATA[['Left']]]></default>
+      <summary>Move a seleção para a esquerda (ativo só enquanto aberto)</summary>
+    </key>
+    <key name="nav-right" type="as">
+      <default><![CDATA[['Right']]]></default>
+      <summary>Move a seleção para a direita (ativo só enquanto aberto)</summary>
+    </key>
+    <key name="nav-up" type="as">
+      <default><![CDATA[['Up']]]></default>
+      <summary>Move a seleção para cima (ativo só enquanto aberto)</summary>
+    </key>
+    <key name="nav-down" type="as">
+      <default><![CDATA[['Down']]]></default>
+      <summary>Move a seleção para baixo (ativo só enquanto aberto)</summary>
+    </key>
+    <key name="nav-tab-next" type="as">
+      <default><![CDATA[['Tab']]]></default>
+      <summary>Próxima aba de categorias (ativo só enquanto aberto)</summary>
+    </key>
+    <key name="nav-tab-prev" type="as">
+      <default><![CDATA[['<Shift>Tab', 'ISO_Left_Tab']]]></default>
+      <summary>Aba anterior de categorias (ativo só enquanto aberto)</summary>
+    </key>
     <key name="recent" type="as">
       <default>[]</default>
       <summary>Emojis usados recentemente</summary>

@@ -77,6 +77,9 @@ export default class EmojiPanelExtension extends Extension {
         this._keywords = this._loadJson('keywords.json');
         this._sources = new Set();
         this._grids = new Map();
+        this._currentGrid = null;
+        this._selectedIndex = 0;
+        this._lastNavTime = 0;
         this._searchGrid = null;
         this._results = [];
         this._queue = [];
@@ -123,6 +126,7 @@ export default class EmojiPanelExtension extends Extension {
             grid.destroy();
         this._panel = null;
         this._grids = null;
+        this._currentGrid = null;
         this._searchGrid = null;
         this._selected = null;
         this._keyboard = null;
@@ -169,6 +173,7 @@ export default class EmojiPanelExtension extends Extension {
             style_class: 'emoji-panel-search-icon',
         }));
         this._entry.clutter_text.connect('text-changed', () => this._onSearchChanged());
+        this._entry.clutter_text.connect('key-press-event', (_actor, event) => this._onEntryKeyPress(event));
         this._panel.add_child(this._entry);
 
         this._tabBar = new St.BoxLayout({style_class: 'emoji-panel-tabs'});
@@ -208,22 +213,31 @@ export default class EmojiPanelExtension extends Extension {
 
     _buildGrid(emojis) {
         const box = new St.BoxLayout({...VERTICAL, style_class: 'emoji-panel-grid'});
+        box.buttons = [];
         box.firstButton = null;
         for (let i = 0; i < emojis.length; i += COLUMNS) {
             const row = new St.BoxLayout({style_class: 'emoji-panel-row'});
             for (const emoji of emojis.slice(i, i + COLUMNS)) {
+                const idx = box.buttons.length;
                 const button = new St.Button({
                     style_class: 'emoji-panel-emoji',
                     label: emoji,
                     can_focus: false,
                 });
                 button.emoji = emoji;
+                box.buttons.push(button);
                 box.firstButton ??= button;
-                button.connect('clicked', () => this._insert(emoji));
+                button.connect('clicked', () => {
+                    this._selectIndex(idx, false);
+                    this._insert(emoji);
+                });
                 button.connect('notify::hover', () => {
-                    this._title.text = button.hover
-                        ? this._keywords[emoji]?.[0][this._nameIndex] || this._titleText
-                        : this._titleText;
+                    if (button.hover) {
+                        this._title.text = this._keywords[emoji]?.[0][this._nameIndex] || this._titleText;
+                    } else {
+                        const sel = this._selected?.emoji;
+                        this._title.text = (sel && this._keywords[sel]?.[0][this._nameIndex]) || this._titleText;
+                    }
                 });
                 row.add_child(button);
             }
@@ -254,6 +268,8 @@ export default class EmojiPanelExtension extends Extension {
             return;
         this._selected?.remove_style_class_name('selected');
         this._selected = null;
+        this._currentGrid = grid;
+        this._selectedIndex = 0;
         // Category grids are cached, so detach them without destroying.
         if (old)
             this._scroll.remove_child(old);
@@ -263,17 +279,128 @@ export default class EmojiPanelExtension extends Extension {
         }
         if (grid)
             this._scroll.child = grid;
-        // Enter inserts the first emoji shown, so that is the one highlighted.
-        this._selected = grid?.firstButton ?? null;
-        this._selected?.add_style_class_name('selected');
         const adjustment = this._scroll.vadjustment ?? this._scroll.vscroll?.adjustment;
         adjustment?.set_value(0);
+        // Enter inserts the selected emoji (initially the first one shown).
+        this._selectIndex(0, false);
+    }
+
+    _selectIndex(index, scrollIntoView = true) {
+        const buttons = this._currentGrid?.buttons;
+        if (!buttons?.length) {
+            this._selected?.remove_style_class_name('selected');
+            this._selected = null;
+            this._selectedIndex = 0;
+            return;
+        }
+        const next = Math.max(0, Math.min(index, buttons.length - 1));
+        this._selected?.remove_style_class_name('selected');
+        this._selectedIndex = next;
+        this._selected = buttons[next];
+        this._selected.add_style_class_name('selected');
+        if (scrollIntoView) {
+            const name = this._keywords[this._selected.emoji]?.[0][this._nameIndex];
+            this._title.text = name || this._titleText;
+            this._scrollToButton(this._selected);
+        }
+    }
+
+    _scrollToButton(button) {
+        const adj = this._scroll.vadjustment ?? this._scroll.vscroll?.adjustment;
+        const row = button?.get_parent();
+        if (!adj || !row)
+            return;
+        const box = row.get_allocation_box();
+        const top = box.y1;
+        const bottom = box.y2;
+        const val = adj.value;
+        const page = adj.page_size;
+        if (top < val)
+            adj.set_value(top);
+        else if (bottom > val + page)
+            adj.set_value(Math.max(0, bottom - page));
+    }
+
+    _moveSelection(delta) {
+        const now = global.get_current_time();
+        if (now && now === this._lastNavTime)
+            return;
+        this._lastNavTime = now;
+
+        const buttons = this._currentGrid?.buttons;
+        if (!buttons?.length)
+            return;
+        const len = buttons.length;
+        const cur = this._selectedIndex ?? 0;
+        let next = cur + delta;
+        if (delta === COLUMNS && next >= len) {
+            const curRow = Math.floor(cur / COLUMNS);
+            const lastRow = Math.floor((len - 1) / COLUMNS);
+            if (curRow < lastRow)
+                next = len - 1;
+            else
+                return;
+        } else if (next < 0 || next >= len) {
+            return;
+        }
+        this._selectIndex(next, true);
+    }
+
+    _stepTab(delta) {
+        const now = global.get_current_time();
+        if (now && now === this._lastNavTime)
+            return;
+        this._lastNavTime = now;
+
+        const total = this._tabs.length;
+        const next = (this._currentTab + delta + total) % total;
+        this._entry.text = '';
+        this._selectTab(next);
+    }
+
+    _onEntryKeyPress(event) {
+        const sym = event.get_key_symbol();
+        if (sym === Clutter.KEY_Left) {
+            this._moveSelection(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Right) {
+            this._moveSelection(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Up) {
+            this._moveSelection(-COLUMNS);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Down) {
+            this._moveSelection(COLUMNS);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Tab) {
+            this._stepTab(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_ISO_Left_Tab) {
+            this._stepTab(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+            this._insertSelected();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Escape) {
+            this._hide();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
     }
 
     _insertSelected() {
-        // The first search result or, with an empty search, the first emoji
-        // shown (the most recent one when the panel opens). The recent grid
-        // keeps its order while open, so repeated presses repeat the emoji.
+        const now = global.get_current_time();
+        if (now && now === this._lastInsertTime)
+            return;
+        this._lastInsertTime = now;
+        // Inserts whichever emoji is currently selected (initially the first one).
         if (this._selected)
             this._insert(this._selected.emoji);
     }
@@ -358,11 +485,29 @@ export default class EmojiPanelExtension extends Extension {
         Main.wm.addKeybinding('close-panel', this._settings,
             Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
             () => this._hide());
-        // Enter belongs to the panel while it is open, whoever has focus, so
-        // pressing it again repeats the emoji instead of reaching the app.
+        // Enter and arrow keys belong to the panel while it is open, whoever
+        // has focus, so you can navigate and insert multiple emojis without closing.
         Main.wm.addKeybinding('insert-selected', this._settings,
             Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
             () => this._insertSelected());
+        Main.wm.addKeybinding('nav-left', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._moveSelection(-1));
+        Main.wm.addKeybinding('nav-right', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._moveSelection(1));
+        Main.wm.addKeybinding('nav-up', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._moveSelection(-COLUMNS));
+        Main.wm.addKeybinding('nav-down', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._moveSelection(COLUMNS));
+        Main.wm.addKeybinding('nav-tab-next', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._stepTab(1));
+        Main.wm.addKeybinding('nav-tab-prev', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.NORMAL,
+            () => this._stepTab(-1));
 
         // Shell chrome never sees clicks that land on windows, so watch the
         // pointer while open and close on any press outside the panel.
@@ -386,6 +531,12 @@ export default class EmojiPanelExtension extends Extension {
         this._panel.hide();
         Main.wm.removeKeybinding('close-panel');
         Main.wm.removeKeybinding('insert-selected');
+        Main.wm.removeKeybinding('nav-left');
+        Main.wm.removeKeybinding('nav-right');
+        Main.wm.removeKeybinding('nav-up');
+        Main.wm.removeKeybinding('nav-down');
+        Main.wm.removeKeybinding('nav-tab-next');
+        Main.wm.removeKeybinding('nav-tab-prev');
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._sources.delete(this._pollId);
